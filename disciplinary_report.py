@@ -556,23 +556,127 @@ def update_action_on_saved_report() -> None:
         print(f"Error saving updated report: {e}")
 
 
-def main():
-    chart = BusSeatingChart()
-    migrated = migrate_saved_reports()
-    if migrated:
-        print(f"\nMigrated {migrated} saved report(s) to structured JSON.")
+def run_regression_test() -> None:
+    test_report_path = REPORT_DIR / "__test_disciplinary_report.txt"
+    test_json_path = report_json_path(test_report_path)
+    for path in (test_report_path, test_json_path):
+        if path.exists():
+            path.unlink()
 
-    print("\n" + "=" * 60)
-    print("Welcome to the Goldstar Transportation Disciplinary Report Tool")
-    print("=" * 60)
+    report = DisciplinaryReport(
+        report_date="2026-06-10",
+        incident_date="2026-06-09",
+        report_time="08:30",
+        student_name="Test Student",
+        grade="6",
+        bus_number="2B",
+        incident_description="Test incident",
+        follow_up_remarks="Follow-up note",
+        action_taken="Phone call to parent/guardian",
+    )
 
+    save_report(report, test_report_path)
+    loaded = load_report(test_report_path)
+    if loaded is None:
+        print("Regression test failed: could not load saved report.")
+        return
+    if loaded.student_name != report.student_name:
+        print("Regression test failed: student name mismatch.")
+        return
+    if loaded.action_taken != report.action_taken:
+        print("Regression test failed: action_taken mismatch.")
+        return
+
+    loaded.action_taken = "10-day suspension from bus"
+    save_report(loaded, test_report_path)
+
+    updated = load_report(test_report_path)
+    if updated is None or updated.action_taken != "10-day suspension from bus":
+        print("Regression test failed: updated action_taken was not saved.")
+        return
+
+    for path in (test_report_path, test_json_path):
+        if path.exists():
+            path.unlink()
+
+    print("Regression test passed.")
+
+
+def run_seating_chart_menu(chart: BusSeatingChart) -> None:
+    while True:
+        print("\n" + "=" * 60)
+        print("SCHOOL BUS SEATING CHART MANAGER")
+        print("=" * 60)
+        print("1. Add a student")
+        print("2. View seating chart")
+        print("3. Preview and print seating chart")
+        print("4. Export seating chart to file")
+        print("5. Search for student")
+        print("6. List all students")
+        print("7. View students by grade")
+        print("8. Remove a student")
+        print("9. Save and return to main menu")
+
+        choice = input("Enter your choice (1-9): ").strip()
+        if choice == '1':
+            print("\n--- Add Student ---")
+            name = input("Enter student name: ").strip()
+            grade = input("Enter grade (e.g., K, 1, 2, 3...): ").strip()
+            seat = input("Enter seat (e.g., 1a for Row 1 Male, 1b for Row 1 Female): ").strip()
+            chart.add_student(name, grade, seat)
+        elif choice == '2':
+            chart.view_seating_chart()
+        elif choice == '3':
+            print("\n--- Preview and Print Seating Chart ---")
+            chart.view_seating_chart()
+            if prompt_yes_no("Print this seating chart? (y/n):", default="n"):
+                filename = input("Enter print filename [seating_chart.txt]: ").strip() or "seating_chart.txt"
+                chart.print_seating_chart(filename)
+        elif choice == '4':
+            print("\n--- Export Seating Chart ---")
+            filename = input("Enter export filename [seating_chart.txt]: ").strip() or "seating_chart.txt"
+            chart.export_seating_chart(filename)
+        elif choice == '5':
+            print("\n--- Search Student ---")
+            search_term = input("Enter name, grade, or seat to search: ").strip()
+            results = chart.search_student(search_term)
+            if results:
+                print(f"\nFound {len(results)} result(s):")
+                for result in results:
+                    print(f"  - {result}")
+            else:
+                print(f"No students found matching '{search_term}'")
+        elif choice == '6':
+            chart.list_all_students()
+        elif choice == '7':
+            print("\n--- Students by Grade ---")
+            grade = input("Enter grade to view: ").strip()
+            students = chart.get_students_by_grade(grade)
+            if students:
+                print(f"\nGrade {grade} has {len(students)} student(s):")
+                for student in students:
+                    print(f"  - {student}")
+            else:
+                print(f"No students found in grade {grade}")
+        elif choice == '8':
+            print("\n--- Remove Student ---")
+            seat = input("Enter seat number to remove (e.g., 1a): ").strip()
+            chart.remove_student(seat)
+        elif choice == '9':
+            chart.save_to_file()
+            break
+        else:
+            print("Invalid choice. Please enter a number between 1 and 9.")
+
+
+def run_report_menu(chart: BusSeatingChart) -> None:
     while True:
         print("\nMenu:")
         print("1. Create a new report")
         print("2. Open an existing report")
         print("3. Update action taken on a saved report")
         print("4. Show report summary")
-        print("5. Exit")
+        print("5. Return to main menu")
 
         choice = input("Choose an option: ").strip()
         if choice == "1":
@@ -584,8 +688,44 @@ def main():
         elif choice == "4":
             summarize_saved_reports()
         elif choice == "5":
+            break
+        else:
+            print("Please enter 1, 2, 3, 4, or 5.")
+
+
+def main() -> None:
+    chart = BusSeatingChart()
+    migrated = migrate_saved_reports()
+    if migrated:
+        print(f"\nMigrated {migrated} saved report(s) to structured JSON.")
+
+    print("\n" + "=" * 60)
+    print("Welcome to the Goldstar Transportation Transportation Tool")
+    print("=" * 60)
+
+    while True:
+        print("\nMain Menu:")
+        print("1. Bus seating chart manager")
+        print("2. Disciplinary report tool")
+        print("3. Run regression test")
+        print("4. Save and exit")
+        print("5. Exit without saving")
+
+        choice = input("Choose an option: ").strip()
+        if choice == "1":
+            run_seating_chart_menu(chart)
+        elif choice == "2":
+            run_report_menu(chart)
+        elif choice == "3":
+            run_regression_test()
+        elif choice == "4":
+            chart.save_to_file()
             print("Goodbye.")
             break
+        elif choice == "5":
+            if prompt_yes_no("Are you sure you want to exit without saving? (y/n):", default="n"):
+                print("Goodbye.")
+                break
         else:
             print("Please enter 1, 2, 3, 4, or 5.")
 
