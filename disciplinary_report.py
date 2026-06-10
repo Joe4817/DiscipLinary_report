@@ -1,9 +1,10 @@
 import datetime
 import getpass
+import json
 import os
 import re
 import smtplib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -31,6 +32,7 @@ class DisciplinaryReport:
     bus_number: str
     incident_description: str
     follow_up_remarks: str = ""
+    action_taken: str = ""
 
     def format_text(self) -> str:
         lines = HEADER_LINES.copy()
@@ -45,8 +47,27 @@ class DisciplinaryReport:
         lines.append(f"Incident: {self.incident_description}")
         if self.follow_up_remarks:
             lines.append(f"Follow-up remarks: {self.follow_up_remarks}")
+        if self.action_taken:
+            lines.append(f"Action taken: {self.action_taken}")
         lines.append("=" * 50)
         return "\n".join(lines)
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DisciplinaryReport":
+        return cls(
+            report_date=data.get("report_date", ""),
+            incident_date=data.get("incident_date", ""),
+            report_time=data.get("report_time", ""),
+            student_name=data.get("student_name", ""),
+            grade=data.get("grade", ""),
+            bus_number=data.get("bus_number", ""),
+            incident_description=data.get("incident_description", ""),
+            follow_up_remarks=data.get("follow_up_remarks", ""),
+            action_taken=data.get("action_taken", ""),
+        )
 
 
 def prompt_nonempty(prompt_text: str) -> str:
@@ -132,6 +153,37 @@ def choose_incident() -> str:
         print("Please enter a valid number from the list.")
 
 
+ACTION_TAKEN_OPTIONS = [
+    "Phone call to parent/guardian",
+    "Verbal warning",
+    "5-day suspension from bus",
+    "10-day suspension from bus",
+    "20-day suspension from bus",
+    "30-day suspension from bus",
+    "Permanent suspension from bus",
+    "Other (enter description)",
+]
+
+
+def choose_action_taken() -> str:
+    print("\nSelect the action taken:")
+    for index, action in enumerate(ACTION_TAKEN_OPTIONS, start=1):
+        print(f"{index}. {action}")
+
+    while True:
+        choice = input("Action number: ").strip()
+        if not choice.isdigit():
+            print("Please enter a number from the list.")
+            continue
+        num = int(choice)
+        if 1 <= num <= len(ACTION_TAKEN_OPTIONS):
+            selected = ACTION_TAKEN_OPTIONS[num - 1]
+            if selected.startswith("Other"):
+                return prompt_nonempty("Enter a brief action description: ")
+            return selected
+        print("Please enter a valid number from the list.")
+
+
 def prompt_yes_no(prompt_text: str, default: str | None = None) -> bool:
     while True:
         prompt = prompt_text
@@ -159,13 +211,100 @@ def prompt_email(prompt_text: str) -> str:
         print("Please enter a valid email address.")
 
 
-def save_report(report_text: str, filename: Path) -> Path:
+def report_json_path(filename: Path) -> Path:
+    return filename.with_suffix(".json")
+
+
+def save_report(report: DisciplinaryReport, filename: Path) -> Path:
     directory = filename.parent
     if directory:
         directory.mkdir(parents=True, exist_ok=True)
+
+    report_text = report.format_text()
     filename.write_text(report_text + "\n", encoding="utf-8")
-    print(f"\n✓ Report saved to {filename}")
+    json_path = report_json_path(filename)
+    json_path.write_text(json.dumps(report.as_dict(), indent=2), encoding="utf-8")
+    print(f"\nReport saved to {filename}")
     return filename
+
+
+def parse_report_text(content: str) -> DisciplinaryReport | None:
+    fields = {
+        "report_date": "",
+        "incident_date": "",
+        "report_time": "",
+        "student_name": "",
+        "grade": "",
+        "bus_number": "",
+        "incident_description": "",
+        "follow_up_remarks": "",
+        "action_taken": "",
+    }
+
+    for line in content.splitlines():
+        if line.startswith("Report Date:"):
+            fields["report_date"] = line.partition(":")[2].strip()
+        elif line.startswith("Date of Incident:"):
+            fields["incident_date"] = line.partition(":")[2].strip()
+        elif line.startswith("Time of Report:"):
+            fields["report_time"] = line.partition(":")[2].strip()
+        elif line.startswith("Student Name:"):
+            fields["student_name"] = line.partition(":")[2].strip()
+        elif line.startswith("Grade:"):
+            fields["grade"] = line.partition(":")[2].strip()
+        elif line.startswith("Campus/BUS #:"):
+            fields["bus_number"] = line.partition(":")[2].strip()
+        elif line.startswith("Incident:"):
+            fields["incident_description"] = line.partition(":")[2].strip()
+        elif line.startswith("Follow-up remarks:"):
+            fields["follow_up_remarks"] = line.partition(":")[2].strip()
+        elif line.startswith("Action taken:"):
+            fields["action_taken"] = line.partition(":")[2].strip()
+
+    if not fields["report_date"] or not fields["incident_date"] or not fields["student_name"]:
+        return None
+    return DisciplinaryReport.from_dict(fields)
+
+
+def load_report(filename: Path) -> DisciplinaryReport | None:
+    json_path = report_json_path(filename)
+    if json_path.exists():
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+            return DisciplinaryReport.from_dict(data)
+        except Exception:
+            pass
+    try:
+        content = filename.read_text(encoding="utf-8")
+        return parse_report_text(content)
+    except Exception:
+        return None
+
+
+def migrate_saved_reports() -> int:
+    report_files = get_saved_report_files()
+    migrated = 0
+    for txt_path in report_files:
+        json_path = report_json_path(txt_path)
+        report = load_report(txt_path)
+        if report is None:
+            print(f"Warning: Unable to parse report {txt_path.name}; skipping JSON migration.")
+            continue
+
+        if json_path.exists():
+            try:
+                json.loads(json_path.read_text(encoding="utf-8"))
+                continue
+            except Exception:
+                pass
+
+        try:
+            json_path.write_text(json.dumps(report.as_dict(), indent=2), encoding="utf-8")
+            migrated += 1
+        except Exception as e:
+            print(f"Warning: Failed to write JSON for {txt_path.name}: {e}")
+
+    return migrated
 
 
 def get_saved_report_files() -> list[Path]:
@@ -185,7 +324,13 @@ def choose_saved_report_file() -> Path | None:
 
     print("\nSaved reports:")
     for index, file_path in enumerate(report_files, start=1):
-        print(f"{index}. {file_path.name}")
+        action_summary = "(action not set)"
+        report = load_report(file_path)
+        if report is None:
+            action_summary = "(error reading action)"
+        else:
+            action_summary = report.action_taken or "(action not set)"
+        print(f"{index}. {file_path.name} - {action_summary}")
 
     while True:
         choice = input("Choose a report number: ").strip()
@@ -198,7 +343,7 @@ def open_report(filename: Path) -> None:
     if os.name == "nt":
         try:
             os.startfile(str(filename.resolve()))
-            print(f"✓ Opened report: {filename}")
+            print(f"Opened report: {filename}")
         except Exception as e:
             print(f"Error opening report: {e}")
     else:
@@ -211,7 +356,7 @@ def print_report(filename: Path) -> None:
         try:
             abs_path = filename.resolve()
             os.startfile(str(abs_path), "print")
-            print(f"✓ Sent report to the default printer: {filename}")
+            print(f"Sent report to the default printer: {filename}")
         except Exception as e:
             print(f"Error printing report: {e}")
     else:
@@ -253,7 +398,7 @@ def send_report_via_email(report_text: str) -> None:
             if username and password:
                 server.login(username, password)
             server.send_message(message)
-        print(f"✓ Report emailed to {recipient}")
+        print(f"Report emailed to {recipient}")
     except Exception as e:
         print(f"Error sending email: {e}")
 
@@ -338,7 +483,7 @@ def create_report(chart: BusSeatingChart) -> None:
     print("\n" + report_text)
 
     save_path = make_report_filename(student_name, incident_date, report_time)
-    save_report(report_text, save_path)
+    save_report(report, save_path)
 
     if prompt_yes_no("Would you like to print this report? (y/n):", default="n"):
         print_report(save_path)
@@ -361,8 +506,62 @@ def view_saved_reports() -> None:
             print(f"Error reading report: {e}")
 
 
+def summarize_saved_reports() -> None:
+    report_files = get_saved_report_files()
+    if not report_files:
+        print("\nNo saved reports found.")
+        return
+
+    print("\nSaved report summary:")
+    print("Index | File name | Student | Incident date | Action taken")
+    print("----- | --------- | ------- | ------------- | ------------")
+    for index, file_path in enumerate(report_files, start=1):
+        report = load_report(file_path)
+        if report is None:
+            summary = "(error reading)"
+            student = "?"
+            incident_date = "?"
+            action_taken = "?"
+        else:
+            summary = None
+            student = report.student_name
+            incident_date = report.incident_date
+            action_taken = report.action_taken or "(not set)"
+        print(f"{index}. {file_path.name} | {student} | {incident_date} | {action_taken}")
+
+
+def update_action_on_saved_report() -> None:
+    report_path = choose_saved_report_file()
+    if not report_path:
+        return
+    report = load_report(report_path)
+    if report is None:
+        print("Error reading report.")
+        return
+
+    print("\nCurrent report contents:\n")
+    print(report.format_text())
+
+    if not prompt_yes_no("Would you like to set/update the action taken for this report? (y/n):", default="y"):
+        return
+
+    report.action_taken = choose_action_taken()
+
+    try:
+        save_report(report, report_path)
+        print(f"\nUpdated action taken in {report_path}")
+        if prompt_yes_no("Would you like to view the updated report now? (y/n):", default="y"):
+            print("\n" + report.format_text())
+    except Exception as e:
+        print(f"Error saving updated report: {e}")
+
+
 def main():
     chart = BusSeatingChart()
+    migrated = migrate_saved_reports()
+    if migrated:
+        print(f"\nMigrated {migrated} saved report(s) to structured JSON.")
+
     print("\n" + "=" * 60)
     print("Welcome to the Goldstar Transportation Disciplinary Report Tool")
     print("=" * 60)
@@ -371,7 +570,9 @@ def main():
         print("\nMenu:")
         print("1. Create a new report")
         print("2. Open an existing report")
-        print("3. Exit")
+        print("3. Update action taken on a saved report")
+        print("4. Show report summary")
+        print("5. Exit")
 
         choice = input("Choose an option: ").strip()
         if choice == "1":
@@ -379,10 +580,14 @@ def main():
         elif choice == "2":
             view_saved_reports()
         elif choice == "3":
+            update_action_on_saved_report()
+        elif choice == "4":
+            summarize_saved_reports()
+        elif choice == "5":
             print("Goodbye.")
             break
         else:
-            print("Please enter 1, 2, or 3.")
+            print("Please enter 1, 2, 3, 4, or 5.")
 
 
 if __name__ == "__main__":
